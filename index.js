@@ -115,8 +115,8 @@ function getPremiumWarningText(movieCode = null) {
 }
 
 // Foydalanuvchi obunasini va zayafkasini tekshirish
-async function getUnsubscribedChannels(ctx, collectionName = 'channels') {
-    const userId = ctx.from.id;
+async function getUnsubscribedChannels(ctx, collectionName = 'channels', targetUserId = null) {
+    const userId = targetUserId !== null ? targetUserId : ctx.from.id;
     const Model = collectionName === 'channels2' ? Channel2 : Channel;
     const channels = await Model.find();
     const unsubscribed = [];
@@ -140,6 +140,35 @@ async function getUnsubscribedChannels(ctx, collectionName = 'channels') {
         }
     }
     return unsubscribed;
+}
+
+function getSub1Text(withNote = true) {
+    const note = withNote
+        ? `\n\n<i>Obuna bo'lgach, pastdagi <b>«${design.BUTTONS.CHECK_SUB}»</b> tugmasini bosing:</i>`
+        : '';
+    return (
+        `${design.pe('CHANNEL')} <b>KINO CITY | OBUNA TALAB QILINADI</b>\n\n` +
+        `<i>Botdan foydalanish va filmlarni tomosha qilish uchun quyidagi Majburiy-1 kanallariga obuna bo'ling yoki so'rov yuboring:</i>` +
+        note
+    );
+}
+
+function getSub2Text() {
+    return (
+        `${design.pe('CHANNEL')} <b>KINO CITY | MAJBUR-2 OBUNA TALAB QILINADI</b>\n\n` +
+        `<i>Premium obunangiz faol! Kino kodini yuborish uchun quyidagi Majbur-2 kanallariga ham obuna bo'ling yoki so'rov yuboring:</i>\n\n` +
+        `<i>Obuna bo'lgach, pastdagi <b>«${design.BUTTONS.CHECK_SUB}»</b> tugmasini bosing:</i>`
+    );
+}
+
+function getAllowedCodeText(userName = '') {
+    const greeting = userName ? `Assalomu alaykum, <b>${userName}</b>!\n\n` : '';
+    return (
+        `${design.pe('CHECK')} <b>KINO CITY | RUXSAT BERILDI</b>\n\n` +
+        greeting +
+        `<i>Barcha majburiy kanallar va Premium obuna muvaffaqiyatli tasdiqlandi!</i>\n\n` +
+        `${design.pe('MOVIE')} <b>Marhamat, kino kodini yuboring:</b>`
+    );
 }
 
 // 5. Start Buyrug'i
@@ -169,27 +198,35 @@ async function sendStart(ctx) {
             );
         }
 
-        const unsubbed = await getUnsubscribedChannels(ctx);
-
-        if (unsubbed.length === 0) {
-            return ctx.reply(
-                `${design.pe('MOVIE')} <b>KINO CITY | RASMIY BOT</b>\n\n` +
-                `Assalomu alaykum, <b>${userName}</b>!\n\n` +
-                `<i>Bizning bot orqali eng so'nggi va sara kinolarni yuqori sifatda topishingiz mumkin.</i>\n\n` +
-                `${design.pe('CHECK')} <b>Marhamat, kino kodini yuboring:</b>`,
-                { parse_mode: 'HTML' }
-            );
-        } else {
-            return ctx.reply(
-                `${design.pe('CHANNEL')} <b>KINO CITY | OBUNA TALAB QILINADI</b>\n\n` +
-                `<i>Botdan foydalanish va filmlarni tomosha qilish uchun quyidagi kanallarga obuna bo'ling yoki so'rov yuboring:</i>\n\n` +
-                `<i>Obuna bo'lgach, pastdagi <b>«${design.BUTTONS.CHECK_SUB}»</b> tugmasini bosing:</i>`,
-                {
-                    parse_mode: 'HTML',
-                    ...design.getSubscriptionKeyboard(unsubbed, 'check_sub', 1)
-                }
-            );
+        // 1-bosqich: Majburiy-1 kanallar tekshiruvi
+        const unsubbed1 = await getUnsubscribedChannels(ctx, 'channels');
+        if (unsubbed1.length > 0) {
+            return ctx.reply(getSub1Text(true), {
+                parse_mode: 'HTML',
+                ...design.getSubscriptionKeyboard(unsubbed1, 'check_sub', 1)
+            });
         }
+
+        // 2-bosqich: Premium obuna tekshiruvi
+        const hasPremium = await isUserPremium(userId);
+        if (!hasPremium) {
+            return ctx.reply(getPremiumWarningText(), {
+                parse_mode: 'HTML',
+                ...design.getPremiumKeyboard()
+            });
+        }
+
+        // 3-bosqich: Majburiy-2 kanallar tekshiruvi
+        const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2');
+        if (unsubbed2.length > 0) {
+            return ctx.reply(getSub2Text(), {
+                parse_mode: 'HTML',
+                ...design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2)
+            });
+        }
+
+        // 4-bosqich: Kino kodi yuborishga ruxsat
+        return ctx.reply(getAllowedCodeText(userName), { parse_mode: 'HTML' });
     } catch (e) { console.error("Start Error:", e); }
 }
 
@@ -269,36 +306,7 @@ bot.action('check_sub', async (ctx) => {
     try {
         await ctx.answerCbQuery("Tekshirilmoqda...");
 
-        const unsubbed = await getUnsubscribedChannels(ctx, 'channels');
-        if (unsubbed.length === 0) {
-            try {
-                await ctx.editMessageText(
-                    `${design.pe('CHECK')} <b>TABRIKLAYMIZ!</b>\n\n` +
-                    `<i>Barcha asosiy kanallarga obuna muvaffaqiyatli tasdiqlandi!</i>\n\n` +
-                    `${design.pe('MOVIE')} <b>Endi sevimli kinongiz kodini yuborishingiz mumkin:</b>`,
-                    { parse_mode: 'HTML' }
-                );
-            } catch (err) {}
-        } else {
-            try {
-                await ctx.editMessageReplyMarkup(design.getSubscriptionKeyboard(unsubbed, 'check_sub', 1).reply_markup);
-            } catch (err) {}
-            try {
-                await ctx.telegram.sendMessage(
-                    ctx.from.id,
-                    `${design.pe('WARNING')} <b>DIQQAT: SHART TO'LIQ BAJARILMADI!</b>\n\n` +
-                    `<i>Siz hali barcha homiy kanallarga a'zo bo'lmadingiz. Iltimos, barcha kanallarga obuna bo'ling yoki so'rov yuboring!</i>`,
-                    { parse_mode: 'HTML' }
-                );
-            } catch (err) {}
-        }
-    } catch (e) { console.error("Action error:", e); }
-});
-
-bot.action('check_sub_2', async (ctx) => {
-    try {
-        await ctx.answerCbQuery("Tekshirilmoqda...");
-
+        // 1-bosqich: Majburiy-1 kanallar tekshiruvi
         const unsubbed1 = await getUnsubscribedChannels(ctx, 'channels');
         if (unsubbed1.length > 0) {
             try {
@@ -307,49 +315,100 @@ bot.action('check_sub_2', async (ctx) => {
             try {
                 await ctx.telegram.sendMessage(
                     ctx.from.id,
-                    `${design.pe('WARNING')} <b>DIQQAT!</b>\n\n<i>Oldin asosiy kanallarga a'zo bo'ling!</i>`,
+                    `${design.pe('WARNING')} <b>DIQQAT: SHART TO'LIQ BAJARILMADI!</b>\n\n` +
+                    `<i>Siz hali barcha Majburiy-1 kanallariga a'zo bo'lmadingiz. Iltimos, barcha kanallarga obuna bo'ling yoki so'rov yuboring!</i>`,
                     { parse_mode: 'HTML' }
                 );
             } catch (err) {}
             return;
         }
 
-        const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2');
-        if (unsubbed2.length === 0) {
-            const hasPremium = await isUserPremium(ctx.from.id);
-            if (!hasPremium) {
-                try {
-                    await ctx.editMessageText(getPremiumWarningText(), {
-                        parse_mode: 'HTML',
-                        ...design.getPremiumKeyboard()
-                    });
-                } catch (err) {}
-                return;
-            }
-
-            const settings = await Config.findOne({ key: 'settings' });
-            const link = settings ? settings.mandatoryLink : null;
+        // 2-bosqich: Premium obuna tekshiruvi
+        const hasPremium = await isUserPremium(ctx.from.id);
+        if (!hasPremium) {
             try {
-                if (link) {
-                    await ctx.editMessageText(
-                        `${design.pe('CHECK')} <b>KOD TASDIQLANDI!</b>\n\n` +
-                        `<i>Barcha qo'shimcha kanallarga ham a'zo bo'ldingiz!</i>\n\n` +
-                        `${design.pe('MOVIE')} <b>Siz qidirgan film havolasi:</b>\n` +
-                        `<a href="${link}">${link}</a>\n\n` +
-                        `<i>Yoqimli tomosha tilaymiz!</i>`,
-                        {
-                            parse_mode: 'HTML',
-                            ...design.getMovieLinkKeyboard(link)
-                        }
-                    );
-                } else {
-                    await ctx.editMessageText(
-                        `${design.pe('NO')} <b>Xatolik:</b> Admin tomonidan link o'rnatilmagan.`,
-                        { parse_mode: 'HTML' }
-                    );
-                }
+                await ctx.editMessageText(getPremiumWarningText(), {
+                    parse_mode: 'HTML',
+                    ...design.getPremiumKeyboard()
+                });
+            } catch (err) {
+                await ctx.reply(getPremiumWarningText(), {
+                    parse_mode: 'HTML',
+                    ...design.getPremiumKeyboard()
+                });
+            }
+            return;
+        }
+
+        // 3-bosqich: Majburiy-2 kanallar tekshiruvi
+        const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2');
+        if (unsubbed2.length > 0) {
+            try {
+                await ctx.editMessageText(getSub2Text(), {
+                    parse_mode: 'HTML',
+                    ...design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2)
+                });
+            } catch (err) {
+                await ctx.reply(getSub2Text(), {
+                    parse_mode: 'HTML',
+                    ...design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2)
+                });
+            }
+            return;
+        }
+
+        // 4-bosqich: Kino kodi yuborishga ruxsat
+        try {
+            await ctx.editMessageText(getAllowedCodeText(), { parse_mode: 'HTML' });
+        } catch (err) {
+            await ctx.reply(getAllowedCodeText(), { parse_mode: 'HTML' });
+        }
+    } catch (e) { console.error("Action error:", e); }
+});
+
+bot.action('check_sub_2', async (ctx) => {
+    try {
+        await ctx.answerCbQuery("Tekshirilmoqda...");
+
+        // 1-bosqich: Majburiy-1 kanallar tekshiruvi
+        const unsubbed1 = await getUnsubscribedChannels(ctx, 'channels');
+        if (unsubbed1.length > 0) {
+            try {
+                await ctx.editMessageText(getSub1Text(true), {
+                    parse_mode: 'HTML',
+                    ...design.getSubscriptionKeyboard(unsubbed1, 'check_sub', 1)
+                });
             } catch (err) {}
-        } else {
+            try {
+                await ctx.telegram.sendMessage(
+                    ctx.from.id,
+                    `${design.pe('WARNING')} <b>DIQQAT!</b>\n\n<i>Oldin Majburiy-1 kanallariga a'zo bo'ling!</i>`,
+                    { parse_mode: 'HTML' }
+                );
+            } catch (err) {}
+            return;
+        }
+
+        // 2-bosqich: Premium obuna tekshiruvi
+        const hasPremium = await isUserPremium(ctx.from.id);
+        if (!hasPremium) {
+            try {
+                await ctx.editMessageText(getPremiumWarningText(), {
+                    parse_mode: 'HTML',
+                    ...design.getPremiumKeyboard()
+                });
+            } catch (err) {
+                await ctx.reply(getPremiumWarningText(), {
+                    parse_mode: 'HTML',
+                    ...design.getPremiumKeyboard()
+                });
+            }
+            return;
+        }
+
+        // 3-bosqich: Majburiy-2 kanallar tekshiruvi
+        const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2');
+        if (unsubbed2.length > 0) {
             try {
                 await ctx.editMessageReplyMarkup(design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2).reply_markup);
             } catch (err) {}
@@ -360,6 +419,14 @@ bot.action('check_sub_2', async (ctx) => {
                     { parse_mode: 'HTML' }
                 );
             } catch (err) {}
+            return;
+        }
+
+        // 4-bosqich: Barcha shartlar bajarildi — kino kodi yuborishga ruxsat
+        try {
+            await ctx.editMessageText(getAllowedCodeText(), { parse_mode: 'HTML' });
+        } catch (err) {
+            await ctx.reply(getAllowedCodeText(), { parse_mode: 'HTML' });
         }
     } catch (e) { console.error("Sub 2 Action Error:", e); }
 });
@@ -474,6 +541,179 @@ bot.action(/^del2_(.+)$/, async (ctx) => {
     ctx.editMessageText(`${design.pe('DELETE')} <b>Majbur-2 kanali muvaffaqiyatli o'chirildi!</b>`, { parse_mode: 'HTML' });
 });
 
+function formatUzDate(date) {
+    return date.toLocaleString('uz-UZ', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+async function grantPremiumToUser(ctx, targetUserId, days) {
+    const now = new Date();
+    const existing = await User.findOne({ userId: targetUserId });
+    const baseTime = (existing && existing.premiumUntil && existing.premiumUntil > now)
+        ? existing.premiumUntil.getTime()
+        : now.getTime();
+    const premiumUntil = new Date(baseTime + days * 24 * 60 * 60 * 1000);
+
+    await User.findOneAndUpdate(
+        { userId: targetUserId },
+        {
+            $set: { premiumUntil, lastActive: existing ? existing.lastActive : now },
+            $setOnInsert: { name: '', status: 'active', createdAt: now }
+        },
+        { upsert: true, new: true }
+    );
+
+    let notified = false;
+    try {
+        const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2', targetUserId);
+        const headerText =
+            `${design.pe('PREMIUM')} <b>PREMIUM OBUNA FAOLLASHTIRILDI!</b>\n\n` +
+            `• <b>Qo'shilgan muddat:</b> <code>${days}</code> kun\n` +
+            `• <b>Amal qilish muddati:</b> <code>${formatUzDate(premiumUntil)}</code>\n\n`;
+
+        if (unsubbed2.length > 0) {
+            await ctx.telegram.sendMessage(
+                targetUserId,
+                headerText +
+                `${design.pe('CHANNEL')} <i>Kino kodini yuborish uchun quyidagi Majbur-2 kanallariga obuna bo'ling yoki so'rov yuboring:</i>\n\n` +
+                `<i>Obuna bo'lgach, pastdagi <b>«${design.BUTTONS.CHECK_SUB}»</b> tugmasini bosing:</i>`,
+                {
+                    parse_mode: 'HTML',
+                    ...design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2)
+                }
+            );
+        } else {
+            await ctx.telegram.sendMessage(
+                targetUserId,
+                headerText +
+                `${design.pe('CHECK')} <i>Barcha shartlar bajarildi!</i>\n\n` +
+                `${design.pe('MOVIE')} <b>Marhamat, kino kodini yuboring:</b>`,
+                { parse_mode: 'HTML' }
+            );
+        }
+        notified = true;
+    } catch (err) {
+        notified = false;
+    }
+
+    return { premiumUntil, notified };
+}
+
+async function revokePremiumFromUser(ctx, targetUserId) {
+    await User.findOneAndUpdate(
+        { userId: targetUserId },
+        { $set: { premiumUntil: null } }
+    );
+    let notified = false;
+    try {
+        await ctx.telegram.sendMessage(
+            targetUserId,
+            `${design.pe('WARNING')} <b>PREMIUM OBUNA BEKOR QILINDI</b>\n\n` +
+            `<i>Sizning Premium obunangiz administrator tomonidan bekor qilindi.</i>`,
+            { parse_mode: 'HTML' }
+        );
+        notified = true;
+    } catch (err) {
+        notified = false;
+    }
+    return { notified };
+}
+
+bot.hears([design.BUTTONS.GRANT_PREMIUM, /premium\s*berish/i], (ctx) => {
+    if (ctx.from.id !== ADMIN_ID) return;
+    adminState[ctx.from.id] = { step: 'grant_prem_userid' };
+    ctx.reply(
+        `${design.pe('PREMIUM')} <b>PREMIUM OBUNA BERISH</b>\n\n` +
+        `<i>Foydalanuvchining Telegram ID raqamini yuboring (masalan: <code>123456789</code>)</i>\n\n` +
+        `<i>Yoki tezkor buyruq:</i> <code>/premium ID KUN</code>`,
+        { parse_mode: 'HTML' }
+    );
+});
+
+bot.command('premium', async (ctx) => {
+    if (ctx.from.id !== ADMIN_ID) return;
+    const parts = (ctx.message.text || '').trim().split(/\s+/);
+    if (parts.length < 3 || !/^\d+$/.test(parts[1]) || !/^\d+$/.test(parts[2])) {
+        return ctx.reply(
+            `${design.pe('WARNING')} <b>Format xato!</b>\n\n` +
+            `<i>Ishlatish:</i> <code>/premium USER_ID KUN</code>\n` +
+            `<i>Masalan:</i> <code>/premium 123456789 30</code>\n` +
+            `<i>Bekor qilish:</i> <code>/premium 123456789 0</code>`,
+            { parse_mode: 'HTML' }
+        );
+    }
+
+    const targetUserId = parseInt(parts[1], 10);
+    const days = parseInt(parts[2], 10);
+    if (days > 36500) {
+        return ctx.reply(`${design.pe('NO')} <b>Kun soni juda katta (maksimum 36500).</b>`, { parse_mode: 'HTML' });
+    }
+
+    if (days === 0) {
+        const { notified } = await revokePremiumFromUser(ctx, targetUserId);
+        return ctx.reply(
+            `${design.pe('DELETE')} <b>Premium bekor qilindi</b>\n\n` +
+            `• <b>User ID:</b> <code>${targetUserId}</code>\n` +
+            `• <b>Xabar yuborildi:</b> ${notified ? 'Ha' : "Yo'q"}`,
+            { parse_mode: 'HTML' }
+        );
+    }
+
+    const { premiumUntil, notified } = await grantPremiumToUser(ctx, targetUserId, days);
+    return ctx.reply(
+        `${design.pe('CHECK')} <b>Premium muvaffaqiyatli faollashtirildi!</b>\n\n` +
+        `• <b>User ID:</b> <code>${targetUserId}</code>\n` +
+        `• <b>Qo'shildi:</b> <code>${days}</code> kun\n` +
+        `• <b>Muddat:</b> <code>${formatUzDate(premiumUntil)}</code>\n` +
+        `• <b>Foydalanuvchiga xabar:</b> ${notified ? 'Yuborildi' : 'Yuborilmadi'}`,
+        { parse_mode: 'HTML' }
+    );
+});
+
+bot.action(/^grant_prem_(\d+)_(\d+)$/, async (ctx) => {
+    if (ctx.from.id !== ADMIN_ID) return;
+    const targetUserId = parseInt(ctx.match[1], 10);
+    const days = parseInt(ctx.match[2], 10);
+    await ctx.answerCbQuery(`${days} kunlik Premium berilmoqda...`);
+
+    const { premiumUntil, notified } = await grantPremiumToUser(ctx, targetUserId, days);
+    const text =
+        `${design.pe('CHECK')} <b>Premium muvaffaqiyatli faollashtirildi!</b>\n\n` +
+        `• <b>User ID:</b> <code>${targetUserId}</code>\n` +
+        `• <b>Qo'shildi:</b> <code>${days}</code> kun\n` +
+        `• <b>Muddat:</b> <code>${formatUzDate(premiumUntil)}</code>\n` +
+        `• <b>Foydalanuvchiga xabar:</b> ${notified ? 'Yuborildi' : 'Yuborilmadi'}`;
+
+    try {
+        await ctx.editMessageText(text, { parse_mode: 'HTML' });
+    } catch (err) {
+        await ctx.reply(text, { parse_mode: 'HTML' });
+    }
+});
+
+bot.action(/^revoke_prem_(\d+)$/, async (ctx) => {
+    if (ctx.from.id !== ADMIN_ID) return;
+    const targetUserId = parseInt(ctx.match[1], 10);
+    await ctx.answerCbQuery("Premium bekor qilinmoqda...");
+
+    const { notified } = await revokePremiumFromUser(ctx, targetUserId);
+    const text =
+        `${design.pe('DELETE')} <b>Premium bekor qilindi</b>\n\n` +
+        `• <b>User ID:</b> <code>${targetUserId}</code>\n` +
+        `• <b>Foydalanuvchiga xabar:</b> ${notified ? 'Yuborildi' : 'Yuborilmadi'}`;
+
+    try {
+        await ctx.editMessageText(text, { parse_mode: 'HTML' });
+    } catch (err) {
+        await ctx.reply(text, { parse_mode: 'HTML' });
+    }
+});
+
 bot.hears([design.BUTTONS.BROADCAST, /xabar\s*yuborish/i], (ctx) => {
     if (ctx.from.id !== ADMIN_ID) return;
     ctx.reply(
@@ -586,6 +826,34 @@ bot.on('message', async (ctx) => {
             return;
         }
 
+        if (state.step === 'grant_prem_userid') {
+            if (!text || !/^\d+$/.test(text.trim())) {
+                return ctx.reply(
+                    `${design.pe('NO')} <b>Noto'g'ri ID!</b> Faqat raqamlardan iborat Telegram ID yuboring.`,
+                    { parse_mode: 'HTML' }
+                );
+            }
+            const targetUserId = parseInt(text.trim(), 10);
+            const targetUser = await User.findOne({ userId: targetUserId });
+            const statusText = (targetUser && targetUser.premiumUntil && targetUser.premiumUntil > new Date())
+                ? `Faol (<code>${formatUzDate(targetUser.premiumUntil)}</code> gacha)`
+                : "Faol emas";
+            const nameText = (targetUser && targetUser.name ? targetUser.name : "Noma'lum")
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+            delete adminState[userId];
+            return ctx.reply(
+                `${design.pe('PREMIUM')} <b>PREMIUM MUDDATINI TANLANG</b>\n\n` +
+                `• <b>User ID:</b> <code>${targetUserId}</code>\n` +
+                `• <b>Ism:</b> ${nameText}\n` +
+                `• <b>Hozirgi holat:</b> ${statusText}`,
+                {
+                    parse_mode: 'HTML',
+                    ...design.getAdminGrantPremiumKeyboard(targetUserId)
+                }
+            );
+        }
+
         if (state.step === 'ad_forward') {
             broadcast(ctx, message.message_id, true);
             delete adminState[userId];
@@ -595,41 +863,36 @@ bot.on('message', async (ctx) => {
 
     // Foydalanuvchi xabari
     if (text && !text.startsWith('/')) {
+        // 1-bosqich: Majburiy-1 kanallar tekshiruvi
         const unsubbed1 = await getUnsubscribedChannels(ctx, 'channels');
         if (unsubbed1.length > 0) {
-            return ctx.reply(
-                `${design.pe('CHANNEL')} <b>KINO CITY | OBUNA TALAB QILINADI</b>\n\n` +
-                `<i>Botdan foydalanish va kino ko'rish uchun quyidagi kanallarga obuna bo'ling:</i>`,
-                {
-                    parse_mode: 'HTML',
-                    ...design.getSubscriptionKeyboard(unsubbed1, 'check_sub', 1)
-                }
-            );
+            return ctx.reply(getSub1Text(false), {
+                parse_mode: 'HTML',
+                ...design.getSubscriptionKeyboard(unsubbed1, 'check_sub', 1)
+            });
         }
 
-        // Agar matn faqat raqamlardan iborat bo'lsa (Kino kodi)
+        // 2-bosqich: Premium obuna tekshiruvi
+        const hasPremium = await isUserPremium(userId);
+        if (!hasPremium) {
+            const code = /^\d+$/.test(text) ? text : null;
+            return ctx.reply(getPremiumWarningText(code), {
+                parse_mode: 'HTML',
+                ...design.getPremiumKeyboard()
+            });
+        }
+
+        // 3-bosqich: Majburiy-2 kanallar tekshiruvi
+        const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2');
+        if (unsubbed2.length > 0) {
+            return ctx.reply(getSub2Text(), {
+                parse_mode: 'HTML',
+                ...design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2)
+            });
+        }
+
+        // 4-bosqich: Agar matn faqat raqamlardan iborat bo'lsa (Kino kodi)
         if (/^\d+$/.test(text)) {
-            const unsubbed2 = await getUnsubscribedChannels(ctx, 'channels2');
-            if (unsubbed2.length > 0) {
-                return ctx.reply(
-                    `${design.pe('CHANNEL')} <b>QO'SHIMCHA OBUNA TALAB QILINADI</b>\n\n` +
-                    `<i>Kino havolasini ochish uchun quyidagi qo'shimcha kanallarga ham obuna bo'ling:</i>`,
-                    {
-                        parse_mode: 'HTML',
-                        ...design.getSubscriptionKeyboard(unsubbed2, 'check_sub_2', 2)
-                    }
-                );
-            }
-
-            // Barcha kanallarga obuna bo'lgach Premium tekshiruvi
-            const hasPremium = await isUserPremium(userId);
-            if (!hasPremium) {
-                return ctx.reply(getPremiumWarningText(text), {
-                    parse_mode: 'HTML',
-                    ...design.getPremiumKeyboard()
-                });
-            }
-
             const settings = await Config.findOne({ key: 'settings' });
             const link = settings ? settings.mandatoryLink : null;
 

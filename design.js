@@ -46,6 +46,7 @@ const BUTTONS = {
     ADD_CH2: "Majbur-2 qo'shish",
     MANAGE_CH2: "Majbur-2 boshqarish",
     MANDATORY_LINK: "Majburiy Link",
+    GRANT_PREMIUM: "Premium berish",
 
     // Inline tugmalar
     CHECK_SUB: "Obunani tekshirish",
@@ -60,16 +61,18 @@ const BUTTONS = {
     MSG_FORWARD: "Forward (Uzatish)",
     BTN_YES: "Ha, tugma qo'shish",
     BTN_NO: "Yo'q, tugmasiz",
-    WATCH_MOVIE: "Kinoni tomosha qilish"
+    WATCH_MOVIE: "Kinoni tomosha qilish",
+    REVOKE_PREMIUM: "Premiumni olib tashlash"
 };
 
-let customEmojiSupported = process.env.ENABLE_CUSTOM_EMOJI !== 'false';
+let textCustomEmojiSupported = process.env.ENABLE_CUSTOM_EMOJI !== 'false';
+let buttonCustomEmojiSupported = process.env.ENABLE_CUSTOM_EMOJI !== 'false';
 
 // HTML xabarlar uchun Telegram Premium custom emoji tegi yasash
-// Eslatma: Telegram Bot API spetsifikatsiyasiga ko'ra <tg-emoji> ichida bitta alt belgi bo'lishi shart;
-// Telegram uni animatsiyali Premium stiker sifatida ko'rsatadi.
+// Eslatma: Telegram Bot API spetsifikatsiyasiga ko'ra <tg-emoji> ichida o'sha stikerning
+// haqiqiy alt emojisi bo'lishi kerak; ruxsat bo'lsa Telegram uni animatsiyali Premium stiker qilib ko'rsatadi.
 function pe(key, alt = '👍') {
-    if (!customEmojiSupported) return '';
+    if (!textCustomEmojiSupported) return '';
     const id = CUSTOM_EMOJIS[key];
     if (!id) return '';
     return `<tg-emoji emoji-id="${id}">${alt}</tg-emoji>`;
@@ -78,7 +81,7 @@ function pe(key, alt = '👍') {
 // Helper: Inline tugma yasash (Telegram Premium stiker va style bilan)
 function createInlineButton(text, callback_data, options = {}) {
     const btn = { text, callback_data };
-    if (customEmojiSupported && options.icon_custom_emoji_id) {
+    if (buttonCustomEmojiSupported && options.icon_custom_emoji_id) {
         btn.icon_custom_emoji_id = String(options.icon_custom_emoji_id);
     }
     if (options.style) {
@@ -90,7 +93,7 @@ function createInlineButton(text, callback_data, options = {}) {
 // Helper: URL tugma yasash
 function createUrlButton(text, url, options = {}) {
     const btn = { text, url };
-    if (customEmojiSupported && options.icon_custom_emoji_id) {
+    if (buttonCustomEmojiSupported && options.icon_custom_emoji_id) {
         btn.icon_custom_emoji_id = String(options.icon_custom_emoji_id);
     }
     if (options.style) {
@@ -102,7 +105,7 @@ function createUrlButton(text, url, options = {}) {
 // Helper: Reply Keyboard tugmasi
 function createKeyboardButton(text, options = {}) {
     const btn = { text };
-    if (customEmojiSupported && options.icon_custom_emoji_id) {
+    if (buttonCustomEmojiSupported && options.icon_custom_emoji_id) {
         btn.icon_custom_emoji_id = String(options.icon_custom_emoji_id);
     }
     return btn;
@@ -124,13 +127,14 @@ function getAdminKeyboard() {
             createKeyboardButton(BUTTONS.MANAGE_CH2, { icon_custom_emoji_id: CUSTOM_EMOJIS.MANAGE_CH })
         ],
         [
-            createKeyboardButton(BUTTONS.MANDATORY_LINK, { icon_custom_emoji_id: CUSTOM_EMOJIS.LINK })
+            createKeyboardButton(BUTTONS.MANDATORY_LINK, { icon_custom_emoji_id: CUSTOM_EMOJIS.LINK }),
+            createKeyboardButton(BUTTONS.GRANT_PREMIUM, { icon_custom_emoji_id: CUSTOM_EMOJIS.PREMIUM })
         ]
     ]).resize();
 }
 
 // 2. Kanallarga obuna bo'lish klaviaturasi (Inline Keyboard)
-// Eng pastida "Premium obuna" tugmasi mavjud
+// Eng pastida (Majburiy-1 va Majbur-2 da ham) "Premium obuna" tugmasi mavjud
 function getSubscriptionKeyboard(channels, callbackData = 'check_sub', phase = 1) {
     const rows = channels.map((ch, idx) => {
         const title = `${idx + 1}-Kanal: ${ch.name}`;
@@ -268,16 +272,46 @@ function getMovieLinkKeyboard(link) {
     ]);
 }
 
+// 8b. Admin: foydalanuvchiga Premium berish/bekor qilish klaviaturasi
+function getAdminGrantPremiumKeyboard(targetUserId) {
+    return Markup.inlineKeyboard([
+        [
+            createInlineButton('10 kun', `grant_prem_${targetUserId}_10`, {
+                icon_custom_emoji_id: CUSTOM_EMOJIS.PREMIUM,
+                style: 'primary'
+            }),
+            createInlineButton('30 kun', `grant_prem_${targetUserId}_30`, {
+                icon_custom_emoji_id: CUSTOM_EMOJIS.PREMIUM,
+                style: 'success'
+            }),
+            createInlineButton('365 kun', `grant_prem_${targetUserId}_365`, {
+                icon_custom_emoji_id: CUSTOM_EMOJIS.PREMIUM,
+                style: 'primary'
+            })
+        ],
+        [
+            createInlineButton(BUTTONS.REVOKE_PREMIUM, `revoke_prem_${targetUserId}`, {
+                icon_custom_emoji_id: CUSTOM_EMOJIS.DELETE,
+                style: 'danger'
+            })
+        ]
+    ]);
+}
+
 // 9. Xatoliklarni avtomatik bartaraf etuvchi fallback tizimi
-// Agar bot egasi Telegram Premium / Fragment'ga ega bo'lmasa, Telegram 400 Bad Request qaytaradi.
-// Ushbu funksiya API chaqiruvini ushlab, custom emoji ID va <tg-emoji> teglarini avtomatik olib tashlaydi.
+// Tugmalardagi icon_custom_emoji_id va matndagi <tg-emoji> alohida boshqariladi,
+// shunda birida xato chiqsa ikkinchisi ishlashda davom etadi va aniq xato konsolga chiqadi.
 function setupCustomEmojiFallback(bot) {
     const origCallApi = bot.telegram.callApi.bind(bot.telegram);
 
-    function hasCustomEmoji(obj) {
+    function hasButtonCustomEmoji(obj) {
         if (!obj || typeof obj !== 'object') return false;
-        const raw = JSON.stringify(obj);
-        return raw.includes('icon_custom_emoji_id') || raw.includes('<tg-emoji');
+        return JSON.stringify(obj).includes('icon_custom_emoji_id');
+    }
+
+    function hasTextCustomEmoji(obj) {
+        if (!obj || typeof obj !== 'object') return false;
+        return JSON.stringify(obj).includes('<tg-emoji');
     }
 
     function stripTgEmojiTags(str) {
@@ -289,16 +323,9 @@ function setupCustomEmojiFallback(bot) {
             .replace(/[ \t]+$/gm, '');
     }
 
-    function stripCustomEmoji(obj) {
+    function stripButtonEmoji(obj) {
         if (!obj || typeof obj !== 'object') return obj;
         const copy = JSON.parse(JSON.stringify(obj));
-
-        if (typeof copy.text === 'string') {
-            copy.text = stripTgEmojiTags(copy.text);
-        }
-        if (typeof copy.caption === 'string') {
-            copy.caption = stripTgEmojiTags(copy.caption);
-        }
 
         if (copy.reply_markup) {
             if (Array.isArray(copy.reply_markup.inline_keyboard)) {
@@ -312,7 +339,7 @@ function setupCustomEmojiFallback(bot) {
             if (Array.isArray(copy.reply_markup.keyboard)) {
                 copy.reply_markup.keyboard = copy.reply_markup.keyboard.map(row =>
                     row.map(btn => {
-                        if (typeof btn === 'object') {
+                        if (typeof btn === 'object' && btn !== null) {
                             const { icon_custom_emoji_id, ...rest } = btn;
                             return rest;
                         }
@@ -324,24 +351,72 @@ function setupCustomEmojiFallback(bot) {
         return copy;
     }
 
+    function stripTextEmoji(obj) {
+        if (!obj || typeof obj !== 'object') return obj;
+        const copy = JSON.parse(JSON.stringify(obj));
+
+        if (typeof copy.text === 'string') {
+            copy.text = stripTgEmojiTags(copy.text);
+        }
+        if (typeof copy.caption === 'string') {
+            copy.caption = stripTgEmojiTags(copy.caption);
+        }
+        return copy;
+    }
+
     bot.telegram.callApi = async function (method, payload, options) {
         try {
             return await origCallApi(method, payload, options);
         } catch (err) {
             const errMsg = err.message || '';
-            const isCustomEmojiError =
-                errMsg.includes('BUTTON_CUSTOM_EMOJI') ||
-                errMsg.includes('custom_emoji') ||
-                errMsg.includes('CUSTOM_EMOJI') ||
-                errMsg.includes('icon_custom_emoji_id') ||
-                (errMsg.includes('DOCUMENT_INVALID') && hasCustomEmoji(payload));
+            const isButtonEmojiError =
+                hasButtonCustomEmoji(payload) && (
+                    errMsg.includes('BUTTON_CUSTOM_EMOJI') ||
+                    errMsg.includes('icon_custom_emoji_id') ||
+                    errMsg.includes('DOCUMENT_INVALID') ||
+                    errMsg.includes('custom_emoji') ||
+                    errMsg.includes('CUSTOM_EMOJI')
+                );
+            const isTextEmojiError =
+                hasTextCustomEmoji(payload) && (
+                    errMsg.includes('custom_emoji') ||
+                    errMsg.includes('CUSTOM_EMOJI') ||
+                    errMsg.includes('DOCUMENT_INVALID') ||
+                    errMsg.includes('tg-emoji')
+                );
 
-            if (isCustomEmojiError) {
-                console.warn("Telegram Premium stikerlari: bot akkauntida huquq yetarli emas, stiker ID'larisiz qayta yuborilmoqda...");
-                customEmojiSupported = false;
-                const strippedPayload = stripCustomEmoji(payload);
-                return await origCallApi(method, strippedPayload, options);
+            if (isButtonEmojiError) {
+                console.warn(`[Custom Emoji Fallback] ${method} tugma stikeri xatosi: ${errMsg}`);
+                const withoutBtnEmoji = stripButtonEmoji(payload);
+                try {
+                    const res = await origCallApi(method, withoutBtnEmoji, options);
+                    if (errMsg.includes('BUTTON_CUSTOM_EMOJI') || errMsg.includes('icon_custom_emoji_id')) {
+                        buttonCustomEmojiSupported = false;
+                    }
+                    return res;
+                } catch (err2) {
+                    const err2Msg = err2.message || '';
+                    if (hasTextCustomEmoji(withoutBtnEmoji) && (
+                        err2Msg.includes('custom_emoji') ||
+                        err2Msg.includes('CUSTOM_EMOJI') ||
+                        err2Msg.includes('DOCUMENT_INVALID') ||
+                        err2Msg.includes('tg-emoji')
+                    )) {
+                        console.warn(`[Custom Emoji Fallback] ${method} matn stikeri xatosi: ${err2Msg}`);
+                        const withoutAnyEmoji = stripTextEmoji(withoutBtnEmoji);
+                        const res2 = await origCallApi(method, withoutAnyEmoji, options);
+                        return res2;
+                    }
+                    throw err2;
+                }
             }
+
+            if (isTextEmojiError) {
+                console.warn(`[Custom Emoji Fallback] ${method} matn stikeri xatosi: ${errMsg}`);
+                const withoutTextEmoji = stripTextEmoji(payload);
+                return await origCallApi(method, withoutTextEmoji, options);
+            }
+
             throw err;
         }
     };
@@ -363,5 +438,6 @@ module.exports = {
     getBroadcastTypeKeyboard,
     getBroadcastConfirmKeyboard,
     getMovieLinkKeyboard,
+    getAdminGrantPremiumKeyboard,
     setupCustomEmojiFallback
 };
